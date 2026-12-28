@@ -1,6 +1,6 @@
 # Reed–Solomon code over GF(2⁸): encode, inject errors, decode
 
-A small Python implementation of a Reed–Solomon code with the same field and generator convention as QR codes. You choose a message and the errors to inject. The program encodes the message, adds the errors, then finds and corrects them with the Berlekamp–Massey algorithm, printing every step so you can compare it with working done by hand.
+A small Python implementation of a Reed–Solomon code with the same field and generator convention as QR codes. You choose a message and the errors to inject. The program encodes the message and adds the errors. It then decodes in four steps: syndromes, Berlekamp–Massey for the error locator polynomial $\Lambda(x)$, Chien search for the error positions, and the Forney algorithm for the error values. Every step is printed so you can compare it with working done by hand.
 
 ## Run it
 
