@@ -1,69 +1,80 @@
-# Reed–Solomon code over GF(2⁸): worked example
+# Reed–Solomon code over GF(2⁸): encode, inject errors, decode
 
-A small Python implementation of a shortened Reed–Solomon code with the same field and generator convention as QR codes. It encodes a 2-byte message, adds an error to one byte, then finds and corrects that error, printing each step so you can compare it with working done by hand.
-
-## Setup
-
-| Parameter | Value |
-|---|---|
-| Field | GF(2⁸) with $P(x) = x^8 + x^4 + x^3 + x^2 + 1$ (0x11D) |
-| Primitive element | $\alpha = 2$ |
-| Error-correction symbols | $n_{ec} = 4$ |
-| Generator polynomial | $g(x) = (x+1)(x+2)(x+4)(x+8) = x^4 + 15x^3 + 54x^2 + 120x + 64$ |
-| Message | $M(x) = 2x + 1$, bytes `02 01` |
+A small Python implementation of a Reed–Solomon code with the same field and generator convention as QR codes. You choose a message and the errors to inject. The program encodes the message, adds the errors, then finds and corrects them with the Berlekamp–Massey algorithm, printing every step so you can compare it with working done by hand.
 
 ## Run it
 
 You need Python 3.10 or later. There is nothing to install.
 
 ```bash
-python3 rs_encode.py   # parts i-iii
-python3 rs_decode.py   # parts iv-vii
+python3 rs_demo.py                              # message 02 01, error 02 at x^2
+python3 rs_demo.py --error 2:04                 # a different error value
+python3 rs_demo.py --error 2:02 --error 5:1F    # two errors
+python3 rs_demo.py --text "Hello" --nec 8 --error 0:FF --error 3:10 --error 9:7A
 ```
+
+| Option | Meaning |
+|---|---|
+| `--error POS:VALUE` | Inject an error. `POS` is the power of $x$ and `VALUE` is in hexadecimal. Repeat it for more errors. |
+| `--no-error` | Send the codeword unchanged |
+| `--message "02 01"` | Message bytes in hexadecimal |
+| `--text "Hello"` | Message as text |
+| `--nec 8` | Number of error-correction symbols, $n_{ec}$ (default 4) |
+
+The code corrects up to $\lfloor n_{ec}/2 \rfloor$ wrong bytes, so 2 with the default setting.
 
 ## Files
 
 | File | Contents |
 |---|---|
-| `gf256.py` | GF(2⁸) arithmetic and polynomial helpers used by both scripts |
-| `rs_encode.py` | Message shift, polynomial division, systematic codeword, error injection |
-| `rs_decode.py` | Syndromes, error locator, Chien search, Forney algorithm |
+| `gf256.py` | GF(2⁸) arithmetic and polynomial helpers |
+| `rs_encode.py` | Generator polynomial, polynomial division, systematic encoding, error polynomial |
+| `rs_decode.py` | Syndromes, Berlekamp–Massey, Chien search, Forney algorithm, and `decode`, which runs them all |
+| `rs_demo.py` | The command-line program above |
 
 Polynomials are stored as lists with the lowest power first, so `p[2]` is the coefficient of $x^2$. The one exception is the message passed to `encode`, which is written highest power first: `encode([0x02, 0x01])` encodes $2x + 1$.
 
-## Encoding and error injection (parts i–iii)
+You can also use the functions directly:
 
-**i. Shift the message.** Multiplying by $x^4$ makes room for four error-correction symbols:
+```python
+from rs_encode import encode
+from rs_decode import decode
 
-$$M(x)\,x^4 = 2x^5 + x^4$$
+r = encode([0x02, 0x01])
+r[2] ^= 0x02              # error at x^2
+r[5] ^= 0x1F              # error at x^5
+codeword, errors = decode(r)
+print(errors)             # {2: 2, 5: 31}
+```
 
-**ii. Divide by g(x).** The remainder fills those four places:
+## How it works
 
-$$R(x) = \text{0xC9}\,x^3 + \text{0x98}\,x^2 + \text{0xC1}\,x + \text{0x93}$$
+The field is GF(2⁸) with $P(x) = x^8 + x^4 + x^3 + x^2 + 1$ (0x11D) and primitive element $\alpha = 2$. The generator polynomial is $g(x) = (x-\alpha^0)(x-\alpha^1)\cdots(x-\alpha^{n_{ec}-1})$.
 
-$$C(x) = 2x^5 + x^4 + \text{0xC9}\,x^3 + \text{0x98}\,x^2 + \text{0xC1}\,x + \text{0x93}$$
+1. **Encode.** Divide $M(x)\,x^{n_{ec}}$ by $g(x)$ and add the remainder: $C(x) = M(x)\,x^{n_{ec}} + R(x)$. The message bytes appear unchanged at the front.
+2. **Inject errors.** The received polynomial is $r(x) = C(x) + E(x)$. The decoder only sees $r(x)$.
+3. **Syndromes.** $S_j = r(\alpha^j)$ for $j = 0, \dots, n_{ec}-1$. They are all zero when $r(x)$ is a codeword.
+4. **Berlekamp–Massey.** Find the shortest recurrence $S_j = \Lambda_1 S_{j-1} + \cdots + \Lambda_L S_{j-L}$ that produces the syndromes. It reads one syndrome at a time, compares it with the prediction, and corrects $\Lambda(x)$ when they differ. The final length $L$ is the number of errors.
+5. **Chien search.** Test $x = \alpha^{-i}$ for each position $i$. If $\Lambda(\alpha^{-i}) = 0$, there is an error at $x^i$.
+6. **Forney.** With $\Omega(x) = S(x)\Lambda(x) \bmod x^{n_{ec}}$, the error value at position $i$ is $Y = X\,\Omega(X^{-1}) / \Lambda'(X^{-1})$, where $X = \alpha^i$.
 
-The message bytes appear unchanged at the front, which is what makes the code systematic.
+## Worked examples
 
-**iii. Inject an error.** Adding $E(x) = 4x^2$ changes the $x^2$ coefficient from 0x98 to 0x98 ⊕ 0x04 = 0x9C:
+Both examples use the message `02 01`, which gives the codeword `02 01 C9 98 C1 93`.
 
-$$r(x) = 2x^5 + x^4 + \text{0xC9}\,x^3 + \text{0x9C}\,x^2 + \text{0xC1}\,x + \text{0x93}$$
-
-A burst of flipped bits inside one byte still counts as one symbol error. The code works on whole bytes, each one a single element of GF(2⁸), so the burst changes one coefficient by one nonzero value $Y_1$. The decoder has one position and one value to find, whether 1 bit or all 8 bits were flipped.
-
-## Decoding (parts iv–vii)
-
-This part uses a different error, $E(x) = 2x^2$, on the same codeword.
-
-| Part | Step | Result |
+| | One error | Two errors |
 |---|---|---|
-| iv | Syndromes $S_j = r(\alpha^j) = E(\alpha^j)$ | $S = (2, 8, 32, 128)$ |
-| v | Error locator, $\Lambda_1 = S_1 / S_0$ | $\Lambda(x) = 1 + 4x$ |
-| vi | Chien search, root $\alpha^{-2} = \alpha^{253} = \text{0x47}$ | $X_1 = 4 = \alpha^2$, so the error is at $x^2$ |
-| vii | Forney, $\Omega(x) = 2$ and $\Lambda'(x) = 4$ | $Y_1 = \dfrac{4 \cdot 2}{4} = 2$ |
-
-The recovered error is $E(x) = 2x^2$. Adding it to $r(x)$ gives back $C(x)$.
+| Error injected | $E(x) = 2x^2$ | $E(x) = 31x^5 + 2x^2$ |
+| Received bytes | `02 01 C9 9A C1 93` | `1D 01 C9 9A C1 93` |
+| Syndromes | $(2, 8, 32, 128)$ | $(29, 207, 229, 5)$ |
+| $\Lambda(x)$ | $1 + 4x$ | $1 + 36x + 128x^2$ |
+| Error positions | $x^2$ | $x^2$ and $x^5$ |
+| $\Omega(x)$ | $2$ | $29 + 60x$ |
+| $\Lambda'(x)$ | $4$ | $36$ |
+| Error values | $2$ | $2$ and $31$ |
 
 ## Limits
 
-The decoder corrects one symbol error. Four error-correction symbols are enough to correct two, but that needs a more general method for finding $\Lambda(x)$, such as the Berlekamp–Massey algorithm. The decoder also expects an error to be present: a codeword with no errors raises `ValueError`. Codewords can be at most 255 bytes long, including the four error-correction symbols.
+With more than $\lfloor n_{ec}/2 \rfloor$ errors, the decoder usually reports that it cannot decode. In rare cases the received word is closer to a different codeword, and the decoder returns that one instead. No decoder can avoid this from $r(x)$ alone. The demo knows what was sent, so it tells you when this happens.
+
+A codeword can be at most 255 bytes long, including the error-correction symbols.

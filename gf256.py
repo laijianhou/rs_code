@@ -4,7 +4,7 @@ Polynomials are lists with the LOWEST power first, so p[i] is the coefficient of
 """
 
 PRIM = 0x11D  # x^8 + x^4 + x^3 + x^2 + 1
-NEC = 4       # number of EC symbols, so the roots of g(x) are alpha^0 .. alpha^3
+NEC = 4       # default number of EC symbols, which corrects NEC // 2 = 2 errors
 
 # ---------- GF(2^8) arithmetic ----------
 # EXP[i] = alpha^i and LOG[alpha^i] = i. EXP is doubled so mul() needs no "mod 255".
@@ -54,7 +54,3 @@ def poly_mul(p, q):
         for j, b in enumerate(q):
             result[i + j] ^= mul(a, b)
     return result
-
-
-def show(p):
-    return "[" + ", ".join(f"0x{c:02X}" for c in p) + "]"
